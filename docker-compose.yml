@@ -1,0 +1,33 @@
+version: "3.8"
+
+services:
+  # The FastAPI backend serving data
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mpox_api
+    restart: always
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - .env
+    # Optionally override command to use gunicorn with Uvicorn workers for production
+    # command: ["gunicorn", "src.main:app", "-w", "4", "-k", "uvicorn.workers.UvicornWorker", "-b", "0.0.0.0:8000"]
+
+    # The cron scheduler to handle OpenDataSUS extraction
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mpox_scheduler
+    restart: always
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - .env
+    command: [ "python", "scripts/scheduler.py" ]
+    depends_on:
+      - api
