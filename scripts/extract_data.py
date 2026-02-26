@@ -173,6 +173,48 @@ def aggregate_monthly_region(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def aggregate_demographics_monthly_region(df: pd.DataFrame) -> pd.DataFrame:
+    # Ensure classi_fin numeric
+    df["classi_fin"] = pd.to_numeric(df.get("classi_fin"), errors="coerce")
+
+    # Filter “confirmed/probable”
+    df = df[df["classi_fin"].isin(CONFIRMED_CODES)].copy()
+
+    # Parse notification date
+    if DATE_COLUMN not in df.columns:
+        raise ValueError(f"Expected date column '{DATE_COLUMN}' not found.")
+    df["date"] = pd.to_datetime(df[DATE_COLUMN], errors="coerce", dayfirst=True)
+
+    # UF -> region
+    df["uf_code"] = pick_uf_code(df)
+    df = df.dropna(subset=["date", "uf_code"]).copy()
+    df["uf_code"] = df["uf_code"].astype(int)
+
+    df["region"] = df["uf_code"].map(UF_TO_REGION)
+    df = df.dropna(subset=["region"]).copy()
+
+    # Year-month bucket
+    df["year_month"] = df["date"].dt.to_period("M").astype(str)
+
+    # Clean demographics
+    demographics = ["cs_sexo", "nu_idade_n", "cs_raca"]
+    for col in demographics:
+        if col not in df.columns:
+            df[col] = "Desconhecido"
+        else:
+            df[col] = df[col].astype(str)
+
+    out = (
+        df.groupby(["year_month", "region"] + demographics)
+          .size()
+          .reset_index(name="cases")
+          .sort_values(["year_month", "region"])
+          .reset_index(drop=True)
+    )
+    return out
+
+
+
 def aggregate_annual_region(monthly: pd.DataFrame) -> pd.DataFrame:
     tmp = monthly.copy()
     tmp["year"] = tmp["year_month"].str.slice(0, 4)
@@ -208,6 +250,7 @@ def run_extraction() -> None:
     last_state: Dict[str, dict] = meta.get("last_state", {})
 
     monthly_parts: List[pd.DataFrame] = []
+    demographics_monthly_parts: List[pd.DataFrame] = []
 
     for year in years:
         filename = FILENAME_TEMPLATE.format(year=year)
@@ -245,6 +288,9 @@ def run_extraction() -> None:
             df = read_zipped_csv(local_zip)
             monthly = aggregate_monthly_region(df)
             monthly_parts.append(monthly)
+            
+            demographics_monthly = aggregate_demographics_monthly_region(df)
+            demographics_monthly_parts.append(demographics_monthly)
 
         except Exception as e:
             run_info["errors"].append({"year": year, "url": url, "error": str(e)})
@@ -263,7 +309,15 @@ def run_extraction() -> None:
         annual = aggregate_annual_region(combined)
         annual.to_csv(out_annual, index=False)
 
-        run_info["output_files"] = [str(out_monthly), str(out_annual)]
+        if demographics_monthly_parts:
+            combined_demo = pd.concat(demographics_monthly_parts, ignore_index=True)
+            combined_demo = combined_demo.groupby(["year_month", "region", "cs_sexo", "nu_idade_n", "cs_raca"], as_index=False)["cases"].sum()
+            combined_demo = combined_demo.sort_values(["year_month", "region"]).reset_index(drop=True)
+            out_demo_monthly = PROC_DIR / "mpox_confirmed_demographics_monthly_region_last3years.csv"
+            combined_demo.to_csv(out_demo_monthly, index=False)
+            run_info["output_files"].append(str(out_demo_monthly))
+
+        run_info["output_files"].extend([str(out_monthly), str(out_annual)])
     else:
         run_info["errors"].append({"error": "No data processed (all downloads missing/failed?)."})
 

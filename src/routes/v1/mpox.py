@@ -25,3 +25,14 @@ async def get_annual_mpox_data(
     Returns the annual aggregated mpox data by region over the last 3 years, with optional filtering.
     """
     return data_service.get_annual_data(region, start_year, end_year)
+
+@router.get("/demographics/monthly", summary="Get monthly mpox demographic data by region")
+async def get_demographics_monthly_mpox_data(
+    region: Optional[str] = Query(None, description="Filter by exact region name, e.g., 'Sudeste'"),
+    start_period: Optional[str] = Query(None, description="Start period in YYYY-MM format"),
+    end_period: Optional[str] = Query(None, description="End period in YYYY-MM format")
+) -> List[Dict[str, Any]]:
+    """
+    Returns the monthly aggregated mpox demographic data by region over the last 3 years, with optional filtering.
+    """
+    return data_service.get_demographics_monthly_data(region, start_period, end_period)
