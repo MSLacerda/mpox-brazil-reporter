@@ -19,6 +19,7 @@ import json
 import time
 import zipfile
 import hashlib
+import sqlite3
 import datetime as dt
 from pathlib import Path
 from typing import Dict, Optional, Tuple, List
@@ -48,6 +49,7 @@ DATE_COLUMN = "dt_notific"
 DATA_DIR = Path("data")
 RAW_DIR = DATA_DIR / "raw"
 PROC_DIR = DATA_DIR / "processed"
+DB_PATH = DATA_DIR / "mpox.db"
 
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 PROC_DIR.mkdir(parents=True, exist_ok=True)
@@ -302,22 +304,24 @@ def run_extraction() -> None:
         combined = combined.groupby(["year_month", "region"], as_index=False)["cases"].sum()
         combined = combined.sort_values(["year_month", "region"]).reset_index(drop=True)
 
-        out_monthly = PROC_DIR / "mpox_confirmed_monthly_region_last3years.csv"
-        combined.to_csv(out_monthly, index=False)
-
-        out_annual = PROC_DIR / "mpox_confirmed_annual_region_last3years.csv"
-        annual = aggregate_annual_region(combined)
-        annual.to_csv(out_annual, index=False)
-
-        if demographics_monthly_parts:
-            combined_demo = pd.concat(demographics_monthly_parts, ignore_index=True)
-            combined_demo = combined_demo.groupby(["year_month", "region", "cs_sexo", "nu_idade_n", "cs_raca"], as_index=False)["cases"].sum()
-            combined_demo = combined_demo.sort_values(["year_month", "region"]).reset_index(drop=True)
-            out_demo_monthly = PROC_DIR / "mpox_confirmed_demographics_monthly_region_last3years.csv"
-            combined_demo.to_csv(out_demo_monthly, index=False)
-            run_info["output_files"].append(str(out_demo_monthly))
-
-        run_info["output_files"].extend([str(out_monthly), str(out_annual)])
+        # Save to SQLite
+        try:
+            with sqlite3.connect(DB_PATH) as conn:
+                combined.to_sql("monthly_region_last3years", conn, if_exists="replace", index=False)
+                run_info["output_files"].append(f"sqlite://{DB_PATH}/monthly_region_last3years")
+                
+                annual = aggregate_annual_region(combined)
+                annual.to_sql("annual_region_last3years", conn, if_exists="replace", index=False)
+                run_info["output_files"].append(f"sqlite://{DB_PATH}/annual_region_last3years")
+                
+                if demographics_monthly_parts:
+                    combined_demo = pd.concat(demographics_monthly_parts, ignore_index=True)
+                    combined_demo = combined_demo.groupby(["year_month", "region", "cs_sexo", "nu_idade_n", "cs_raca"], as_index=False)["cases"].sum()
+                    combined_demo = combined_demo.sort_values(["year_month", "region"]).reset_index(drop=True)
+                    combined_demo.to_sql("demographics_monthly_region_last3years", conn, if_exists="replace", index=False)
+                    run_info["output_files"].append(f"sqlite://{DB_PATH}/demographics_monthly_region_last3years")
+        except Exception as e:
+            run_info["errors"].append({"error": f"Failed to save to SQLite: {str(e)}"})
     else:
         run_info["errors"].append({"error": "No data processed (all downloads missing/failed?)."})
 
